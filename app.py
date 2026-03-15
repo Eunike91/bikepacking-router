@@ -288,9 +288,21 @@ def index():
                     html += '<div class="route-card">';
                     html += `<p><strong>${route.name}</strong></p>`;
                     html += `<div class="route-stat"><strong>Distance:</strong> ${route.distance_km.toFixed(1)} km</div>`;
-                    html += `<div class="route-stat"><strong>Time:</strong> ${Math.floor(route.physics_time_minutes / 60)}h ${Math.round(route.physics_time_minutes %% 60)}m</div>`;
+
+                    // Use final_time_minutes if available (includes wind/traffic), otherwise physics_time_minutes
+                    const displayTime = route.final_time_minutes || route.physics_time_minutes;
+                    html += `<div class="route-stat"><strong>Time:</strong> ${Math.floor(displayTime / 60)}h ${Math.round(displayTime %% 60)}m</div>`;
+
                     html += `<div class="route-stat"><strong>Elevation:</strong> ${route.elevation_gain_m.toFixed(0)} m</div>`;
                     html += `<div class="route-stat"><strong>Avg Speed:</strong> ${route.avg_speed_kmh.toFixed(1)} km/h</div>`;
+
+                    // Show breakdown if wind impact exists
+                    if (route.wind_impact_minutes !== undefined) {
+                        html += `<br><p style="font-size: 14px; color: #7f8c8d; margin-top: 8px;">`;
+                        html += `Base time: ${Math.floor(route.physics_time_minutes / 60)}h ${Math.round(route.physics_time_minutes %% 60)}m | `;
+                        html += `Wind: ${route.wind_impact_minutes > 0 ? '+' : ''}${route.wind_impact_minutes.toFixed(0)}min`;
+                        html += `</p>`;
+                    }
 
                     const gpxFile = data.gpx_files[route.profile];
                     if (gpxFile) {
@@ -795,45 +807,62 @@ def calculate_brouter_route():
                 else:
                     print("No Windy API key - skipping wind analysis")
 
-                # Recalculate fastest route time with wind if available
+                # Calculate wind impact for ALL routes if wind data available
                 if wind_data_available:
                     try:
-                        fastest_route = result['routes'][0]
+                        print("Calculating wind impact for all routes...")
 
-                        # Use segments that were already calculated (don't re-fetch from BRouter)
-                        segments = fastest_route.get('segments', [])
+                        for route in result['routes']:
+                            # Use segments that were already calculated (don't re-fetch from BRouter)
+                            segments = route.get('segments', [])
 
-                        if not segments:
-                            print("Warning: No segments found in route data, skipping wind calculation")
-                        else:
-                            print(f"✓ Using {len(segments)} segments from route for wind calculation")
+                            if not segments:
+                                print(f"Warning: No segments found for {route['name']}, skipping wind calculation")
+                                route['final_time_minutes'] = route['physics_time_minutes']
+                                continue
 
                             wind_result = physics_model.calculate_route_time_with_wind(
                                 segments,
                                 wind_samples,
-                                surface_type=fastest_route.get('surface_type', 'road')
+                                surface_type=route.get('surface_type', 'road')
                             )
 
-                            print(f"✓ Wind impact: {wind_result['wind_impact_minutes']:+.1f} minutes")
-                            print(f"✓ Summary: {wind_result['wind_summary']}")
+                            # Store wind impact for this route
+                            route['wind_impact_minutes'] = wind_result['wind_impact_minutes']
+                            route['wind_summary'] = wind_result['wind_summary']
+                            route['final_time_minutes'] = wind_result['total_time_minutes']
 
-                            # Add wind data to result
-                            result['wind_analysis'] = {
-                                'wind_impact_minutes': wind_result['wind_impact_minutes'],
-                                'wind_summary': wind_result['wind_summary'],
-                                'time_with_wind_minutes': wind_result['total_time_minutes'],
-                                'time_without_wind_minutes': fastest_route['physics_time_minutes'],
-                                'wind_samples': wind_samples
-                            }
+                            print(f"  {route['name']}: {route['wind_impact_minutes']:+.1f} min wind impact -> {route['final_time_minutes']:.1f} min total")
 
-                            # Update fastest route time with wind
-                            fastest_route['physics_time_with_wind_minutes'] = wind_result['total_time_minutes']
+                        # Find fastest route AFTER applying wind
+                        fastest_route_with_wind = min(result['routes'], key=lambda r: r['final_time_minutes'])
+
+                        print(f"✓ Fastest route with wind: {fastest_route_with_wind['name']} ({fastest_route_with_wind['final_time_minutes']:.1f} min)")
+
+                        # Add wind analysis summary for the fastest route
+                        result['wind_analysis'] = {
+                            'wind_impact_minutes': fastest_route_with_wind['wind_impact_minutes'],
+                            'wind_summary': fastest_route_with_wind['wind_summary'],
+                            'time_with_wind_minutes': fastest_route_with_wind['final_time_minutes'],
+                            'time_without_wind_minutes': fastest_route_with_wind['physics_time_minutes'],
+                            'wind_samples': wind_samples,
+                            'fastest_route_name': fastest_route_with_wind['name']
+                        }
+
+                        # Re-sort routes by final time (with wind)
+                        result['routes'].sort(key=lambda r: r['final_time_minutes'])
 
                     except Exception as e:
                         print(f"Wind calculation failed: {e}")
                         import traceback
                         traceback.print_exc()
-                        # Continue without wind - already have base time
+                        # Continue without wind - set final_time to base time
+                        for route in result['routes']:
+                            route['final_time_minutes'] = route['physics_time_minutes']
+                else:
+                    # No wind data - final time is just physics time
+                    for route in result['routes']:
+                        route['final_time_minutes'] = route['physics_time_minutes']
 
                 # Try to analyze traffic (optional - continue if it fails)
                 try:
