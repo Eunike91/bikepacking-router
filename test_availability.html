@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Wind/Traffic Data Availability Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        h1 { color: #2c3e50; }
+        .status-box {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .status-row {
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            border-left: 5px solid #ccc;
+        }
+        .status-row.available {
+            background: #d4edda;
+            border-left-color: #28a745;
+        }
+        .status-row.unavailable {
+            background: #f8d7da;
+            border-left-color: #dc3545;
+        }
+        .status-icon {
+            font-size: 24px;
+            margin-right: 10px;
+        }
+        button {
+            background: #3498db;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover { background: #2980b9; }
+        button:disabled { background: #95a5a6; cursor: not-allowed; }
+        .loading { color: #3498db; font-style: italic; }
+        .error { background: #fee; color: #c33; padding: 15px; border-radius: 5px; }
+        .info-section {
+            background: #e8f4f8;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+        pre {
+            background: #f4f4f4;
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>🌤️ Wind & Traffic Data Availability Test</h1>
+
+    <div class="status-box">
+        <h2>Test Route (Vienna)</h2>
+        <p>Start: 48.228764, 16.347252</p>
+        <p>End: 48.488323, 15.434066</p>
+        <p>Departure: Friday, March 13, 2026 at 08:00 (Rush Hour)</p>
+        <button onclick="testRoute()" id="testBtn">Test Route with Wind & Traffic</button>
+    </div>
+
+    <div id="results"></div>
+
+    <script>
+        async function testRoute() {
+            const testBtn = document.getElementById('testBtn');
+            const resultsDiv = document.getElementById('results');
+
+            testBtn.disabled = true;
+            testBtn.textContent = 'Testing...';
+            resultsDiv.innerHTML = '<p class="loading">Fetching route with wind and traffic data...</p>';
+
+            const requestData = {
+                start: {lat: 48.228764, lon: 16.347252},
+                end: {lat: 48.488323, lon: 15.434066},
+                rider_profile: {
+                    rider_weight_kg: 58,
+                    bike_weight_kg: 10,
+                    ftp_watts: 210
+                },
+                departure_time: "2026-03-13T08:00:00"
+            };
+
+            try {
+                const response = await fetch('http://localhost:5001/route/brouter', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(requestData)
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    resultsDiv.innerHTML = `<div class="error"><strong>Error:</strong> ${data.error}</div>`;
+                } else {
+                    displayResults(data);
+                }
+            } catch (error) {
+                resultsDiv.innerHTML = `<div class="error"><strong>Error:</strong> ${error.message}<br><br>Make sure the server is running: <code>python app.py</code></div>`;
+            } finally {
+                testBtn.disabled = false;
+                testBtn.textContent = 'Test Route with Wind & Traffic';
+            }
+        }
+
+        function displayResults(data) {
+            const resultsDiv = document.getElementById('results');
+            const availability = data.metadata?.data_availability || {wind_data: false, traffic_data: false};
+
+            let html = '<div class="status-box">';
+            html += '<h2>📊 Data Availability Status</h2>';
+
+            // Wind status
+            const windAvailable = availability.wind_data;
+            html += `<div class="status-row ${windAvailable ? 'available' : 'unavailable'}">`;
+            html += `<span class="status-icon">${windAvailable ? '✅' : '❌'}</span>`;
+            html += `<strong>Wind Data:</strong> ${windAvailable ? 'AVAILABLE' : 'NOT AVAILABLE'}`;
+            html += '</div>';
+
+            // Traffic status
+            const trafficAvailable = availability.traffic_data;
+            html += `<div class="status-row ${trafficAvailable ? 'available' : 'unavailable'}">`;
+            html += `<span class="status-icon">${trafficAvailable ? '✅' : '❌'}</span>`;
+            html += `<strong>Traffic Data:</strong> ${trafficAvailable ? 'AVAILABLE' : 'NOT AVAILABLE'}`;
+            html += '</div>';
+
+            html += '</div>';
+
+            // Wind details
+            if (windAvailable && data.wind_analysis) {
+                const wind = data.wind_analysis;
+                html += '<div class="status-box">';
+                html += '<h2>🌬️ Wind Analysis</h2>';
+                html += `<div class="info-section">`;
+                html += `<p><strong>Summary:</strong> ${wind.wind_summary}</p>`;
+                html += `<p><strong>Impact:</strong> ${wind.wind_impact_minutes > 0 ? '+' : ''}${wind.wind_impact_minutes.toFixed(1)} minutes</p>`;
+                html += `<p><strong>Time without wind:</strong> ${Math.floor(wind.time_without_wind_minutes)} min</p>`;
+                html += `<p><strong>Time with wind:</strong> ${Math.floor(wind.time_with_wind_minutes)} min</p>`;
+                html += '</div>';
+
+                if (wind.wind_samples && wind.wind_samples.length > 0) {
+                    html += '<p><strong>Wind samples along route:</strong></p><ul>';
+                    wind.wind_samples.forEach(sample => {
+                        html += `<li>@ ${sample.distance_km.toFixed(0)}km: ${sample.wind_speed_kmh.toFixed(1)} km/h from ${sample.wind_direction_deg.toFixed(0)}°</li>`;
+                    });
+                    html += '</ul>';
+                }
+                html += '</div>';
+            } else {
+                html += '<div class="status-box">';
+                html += '<h2>🌬️ Wind Analysis</h2>';
+                html += '<p style="color: #888;">Wind data not available - route calculated without wind impact</p>';
+                html += '</div>';
+            }
+
+            // Traffic details
+            if (trafficAvailable && data.traffic_analysis) {
+                const traffic = data.traffic_analysis;
+                html += '<div class="status-box">';
+                html += '<h2>🚦 Traffic Analysis</h2>';
+
+                if (traffic.direct_route) {
+                    html += '<div class="info-section">';
+                    html += `<p><strong>Direct route time:</strong> ${Math.floor(traffic.direct_route.total_time_minutes)} min</p>`;
+                    html += `<p><strong>Traffic delay:</strong> +${traffic.direct_route.traffic_delay_minutes.toFixed(0)} min</p>`;
+                    html += `<p><strong>Recommendation:</strong> ${traffic.recommendation}</p>`;
+                    html += '</div>';
+                }
+
+                if (traffic.rush_hour_cities && traffic.rush_hour_cities.length > 0) {
+                    html += '<p><strong>Rush hour cities:</strong></p><ul>';
+                    traffic.rush_hour_cities.forEach(city => {
+                        html += `<li>${city.name}: ${city.estimated_delay_minutes} min delay</li>`;
+                    });
+                    html += '</ul>';
+                }
+
+                if (traffic.bypass_routes && traffic.bypass_routes.length > 0) {
+                    html += '<p><strong>Bypass routes available:</strong></p><ul>';
+                    traffic.bypass_routes.forEach(bypass => {
+                        html += `<li>${bypass.name}: saves ${bypass.time_saved_vs_direct_minutes.toFixed(0)} min</li>`;
+                    });
+                    html += '</ul>';
+                }
+
+                html += '</div>';
+            } else {
+                html += '<div class="status-box">';
+                html += '<h2>🚦 Traffic Analysis</h2>';
+                html += '<p style="color: #888;">Traffic data not available - route calculated without traffic delays</p>';
+                html += '</div>';
+            }
+
+            // Basic route info
+            if (data.routes && data.routes.length > 0) {
+                const route = data.routes[0];
+                html += '<div class="status-box">';
+                html += '<h2>🛣️ Route Information</h2>';
+                html += '<div class="info-section">';
+                html += `<p><strong>Route:</strong> ${route.name}</p>`;
+                html += `<p><strong>Distance:</strong> ${route.distance_km.toFixed(1)} km</p>`;
+                html += `<p><strong>Base time (physics):</strong> ${Math.floor(route.physics_time_minutes)} min</p>`;
+                html += `<p><strong>Average speed:</strong> ${route.avg_speed_kmh.toFixed(1)} km/h</p>`;
+                html += `<p><strong>Elevation gain:</strong> ${route.elevation_gain_m.toFixed(0)} m</p>`;
+                html += '</div>';
+                html += '</div>';
+            }
+
+            // Show JSON metadata
+            html += '<div class="status-box">';
+            html += '<h2>📝 JSON Metadata (data_availability)</h2>';
+            html += '<pre>' + JSON.stringify(data.metadata.data_availability, null, 2) + '</pre>';
+            html += '</div>';
+
+            resultsDiv.innerHTML = html;
+        }
+    </script>
+</body>
+</html>
